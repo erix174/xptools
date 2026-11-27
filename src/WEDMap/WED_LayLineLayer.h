@@ -63,6 +63,11 @@
 	long unless chosen). The stretch shows amber on the map while the card is
 	open; All / Exposed edges do not apply to it and are not shown.
 
+	The whole airport (Julian): Edit > Snap FX to All Pavement opens the card in
+	the middle of the map, no callout, listing only the edge FX (pavement_FX
+	edge_D and edge_L). Picking one runs WED_DoLayFXAllPavement: the airport's
+	old edge FX go, the new one is laid along every exposed pavement edge.
+
 	Nothing shows until it is asked for. A click anywhere else, Escape (once the
 	search is empty), another tool or a different selection closes it. The card
 	is level with the screen however the view is turned, like the moderation
@@ -89,6 +94,9 @@ public:
 			// Edit > Snap FX to Polygon: the card for the selection, as a double click opens it
 			int			CanOpenForSelection(void);
 			void		OpenForSelection(void);
+			// Edit > Snap FX to All Pavement: the card for the current airport
+			int			CanOpenForAirport(void);
+			void		OpenForAirport(void);
 
 private:
 
@@ -117,7 +125,7 @@ private:
 
 			bool		SelectedShapeAt(const Point2& ll, int& out_id) const;
 			bool		ToolAllows(void) const;
-			void		Open(int shape_id, const Point2& click_ll);
+			void		Open(int shape_id, const Point2& click_ll, bool airport = false);
 			void		Close(void);
 			void		BuildEntries(void);
 			void		LayOut(float inner_w, std::vector<Line>& out) const;
@@ -133,6 +141,7 @@ private:
 	bool				mOpen;
 	int					mShapeID;		// the shape the card belongs to (a node, for a stretch)
 	bool				mStretch;		// two selected nodes: only the stretch between them
+	bool				mAirport;		// the whole current airport (mShapeID): edge FX only
 	Point2				mAnchor;		// where the callout starts, lat/lon
 	std::vector<Entry>	mEntries;
 	std::vector<std::string>	mTabs;	// in library order; shown after Recent

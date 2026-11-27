@@ -115,6 +115,13 @@ void	WED_DoLayLineAlong(IResolver * resolver, const string& lin_vpath, bool skip
 // around. WED_DoLayLineAlong then lays only that stretch; skip_shared does not apply.
 class	IGISPointSequence;
 bool	WED_GetLayLineStretch(IResolver * resolver, IGISPointSequence ** out_ps, int * out_first, int * out_count);
+// Snap FX to All Pavement (Julian): in the current airport, delete every edge FX line
+// (WED_IsPavementFXEdge) and every folder named pavement_FX, then lay lin_vpath along
+// the exposed edges of every asphalt or concrete taxiway and every draped polygon from
+// lib/airport/ground/pavement, in a new pavement_FX folder at the top. One undo step.
+bool	WED_IsPavementFXEdge(const string& vpath);
+int		WED_CanLayFXAllPavement(IResolver * resolver);
+void	WED_DoLayFXAllPavement(IResolver * resolver, const string& lin_vpath);
 int		WED_CanOrthogonalize(IResolver * resolver);
 void	WED_DoOrthogonalize(IResolver * resolver);
 int		WED_CanMakeRegularPoly(IResolver * resolver);

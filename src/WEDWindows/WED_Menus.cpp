@@ -128,6 +128,7 @@ static const GUI_MenuItem_t	kEditMenu[] = {
 {	"Merge",				'M',	gui_ControlFlag+gui_ShiftFlag,	0,	wed_Merge		},
 {	"Rever&se",				'R',	gui_ControlFlag+gui_ShiftFlag,	0,	wed_Reverse		},
 {	"Snap FX to Polygon",	0,		0,								0,	wed_SnapFXToPolygon },
+{	"Snap FX to All Pavement",0,	0,								0,	wed_SnapFXToAllPavement },
 {	"Rotate",				'R',	gui_ControlFlag,				0,	wed_Rotate		},
 {	"Cr&op Unselected",		0,		0,								0,	wed_Crop		},
 {	"Con&vert To",			0,		0,								0,	0				},

@@ -29,6 +29,7 @@
 #include "WED_LibraryMgr.h"
 #include "WED_GroupCommands.h"
 #include "WED_Thing.h"
+#include "WED_Airport.h"
 #include "IGIS.h"
 #include "ISelection.h"
 #include "GUI_Fonts.h"
@@ -182,7 +183,7 @@ static vector<string>	RecentList(void)
 
 WED_LayLineLayer::WED_LayLineLayer(GUI_Pane * host, WED_MapZoomerNew * zoomer, IResolver * resolver) :
 	WED_MapLayer(host, zoomer, resolver), mLastTime(-9.9e9f), mLastX(0), mLastY(0), mLastShape(-1),
-	mOpen(false), mShapeID(-1), mStretch(false), mTab(0), mScroll(0)
+	mOpen(false), mShapeID(-1), mStretch(false), mAirport(false), mTab(0), mScroll(0)
 {
 	mCard[0] = mCard[1] = mCard[2] = mCard[3] = 0;
 }
@@ -251,6 +252,7 @@ void	WED_LayLineLayer::BuildEntries(void)
 			if (t != res_Line || !lib->IsResourceLibrary(k) || lib->IsResourceDeprecatedOrPrivate(k)) continue;
 			if (std::any_of(std::begin(kLeftOut), std::end(kLeftOut),
 							[&](const char * l) { return k.compare(0, strlen(l), l) == 0; })) continue;
+			if (mAirport && !WED_IsPavementFXEdge(k)) continue;
 			vpaths.push_back(k);
 		}
 		todo.insert(todo.end(), dirs.rbegin(), dirs.rend());
@@ -374,15 +376,16 @@ void	WED_LayLineLayer::LayOut(float inner_w, vector<Line>& out) const
 	}
 }
 
-void	WED_LayLineLayer::Open(int shape_id, const Point2& click_ll)
+void	WED_LayLineLayer::Open(int shape_id, const Point2& click_ll, bool airport)
 {
 	mOpen = true;
 	mShapeID = shape_id;
 	mStretch = false;
+	mAirport = airport;
 	mAnchor = click_ll;
 	// a polygon's callout starts in its middle, if the middle is on it
 	WED_Thing * wrl = WED_GetWorld(GetResolver());
-	if (IGISEntity * e = dynamic_cast<IGISEntity *>(wrl ? wrl->FetchPeer(shape_id) : NULL))
+	if (IGISEntity * e = dynamic_cast<IGISEntity *>(wrl && !airport ? wrl->FetchPeer(shape_id) : NULL))
 		if (e->GetGISClass() == gis_Polygon)
 		{
 			Bbox2 b;
@@ -460,6 +463,17 @@ void	WED_LayLineLayer::OpenForSelection(void)
 	Open(t->GetID(), b.centroid());
 }
 
+int		WED_LayLineLayer::CanOpenForAirport(void)
+{
+	return WED_CanLayFXAllPavement(GetResolver());
+}
+
+void	WED_LayLineLayer::OpenForAirport(void)
+{
+	WED_Thing * apt = WED_GetCurrentAirport(GetResolver());
+	if (apt) Open(apt->GetID(), Point2(), true);
+}
+
 void	WED_LayLineLayer::Pick(int entry)
 {
 	if (entry < 0 || entry >= (int) mEntries.size()) return;
@@ -476,8 +490,12 @@ void	WED_LayLineLayer::Pick(int entry)
 	}
 	WED_Document::WriteGlobalPrefs();
 	GUI_Prefs_Write("WED");
+	const bool airport = mAirport;
 	Close();
-	WED_DoLayLineAlong(GetResolver(), vpath, gLayLineSkipShared != 0);
+	if (airport)
+		WED_DoLayFXAllPavement(GetResolver(), vpath);
+	else
+		WED_DoLayLineAlong(GetResolver(), vpath, gLayLineSkipShared != 0);
 }
 
 int		WED_LayLineLayer::HandleClickDown(int inX, int inY, int inButton, GUI_KeyFlags modifiers)
@@ -615,7 +633,9 @@ void	WED_LayLineLayer::DrawSelected(bool inCurrent, GUI_GraphState * g)
 	WED_Thing * wrl = WED_GetWorld(GetResolver());
 	ISelection * sel = WED_GetSelect(GetResolver());
 	ISelectable * shape = dynamic_cast<ISelectable *>(wrl ? wrl->FetchPeer(mShapeID) : NULL);
-	if (!shape || !sel || !sel->IsSelected(shape) || !ToolAllows() || mEntries.empty() ||
+	WED_Thing * apt = mAirport ? WED_GetCurrentAirport(GetResolver()) : NULL;
+	if (!shape || !sel || (mAirport ? (!apt || apt->GetID() != mShapeID) : !sel->IsSelected(shape)) ||
+		!ToolAllows() || mEntries.empty() ||
 		(mStretch && !WED_GetLayLineStretch(GetResolver(), NULL, NULL, NULL)))
 	{
 		mOpen = false;
@@ -652,7 +672,9 @@ void	WED_LayLineLayer::DrawCard(GUI_GraphState * g)
 {
 	double b[4];
 	GetZoomer()->GetPixelBounds(b[0], b[1], b[2], b[3]);
-	const Point2 a = GetZoomer()->MapPixelToScreen(GetZoomer()->LLToPixel(mAnchor));
+	// the whole airport: in the middle of the map, where the anchor would be
+	const Point2 a = mAirport ? Point2((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5) :
+								GetZoomer()->MapPixelToScreen(GetZoomer()->LLToPixel(mAnchor));
 	const float asc = Asc();
 	const float w = Min(kCardW, (float) (b[2] - b[0]) - 2 * kPad);
 	const float inner_w = w - 2 * kPad;
@@ -697,8 +719,8 @@ void	WED_LayLineLayer::DrawCard(GUI_GraphState * g)
 	if (mScroll > max_scroll) mScroll = max_scroll;
 
 	// beside the shape, to the right if it fits, inside the map
-	float x0 = a.x() + kGap;
-	if (x0 + w > b[2] - kPad) x0 = a.x() - kGap - w;
+	float x0 = mAirport ? a.x() - w * 0.5f : a.x() + kGap;
+	if (!mAirport && x0 + w > b[2] - kPad) x0 = a.x() - kGap - w;
 	x0 = Max(x0, (float) b[0] + kPad);
 	float y1 = a.y() + h * 0.5f;
 	y1 = Min(y1, (float) b[3] - kPad);
@@ -747,6 +769,7 @@ void	WED_LayLineLayer::DrawCard(GUI_GraphState * g)
 	}
 
 	// the callout: a white line from the shape to the card's near edge
+	if (!mAirport)
 	{
 		const float ex = a.x() < x0 ? x0 : x1;
 		const float ey = Max(y0 + 4.0f, Min(y1 - 4.0f, a.y()));
@@ -768,7 +791,7 @@ void	WED_LayLineLayer::DrawCard(GUI_GraphState * g)
 
 	// title, and an X in the corner that closes the card
 	float y = y1;
-	Txt(g, kWhite, x0 + kPad, y - HeadH() + (HeadH() - asc) * 0.5f, "Snap FX to Polygon");
+	Txt(g, kWhite, x0 + kPad, y - HeadH() + (HeadH() - asc) * 0.5f, mAirport ? "Snap FX to All Pavement" : "Snap FX to Polygon");
 	const float xs = HeadH() - 8.0f;
 	{
 		const float bx1 = x1 - kPad + 4.0f, bx0 = bx1 - xs, by1 = y - 4.0f, by0 = by1 - xs;
@@ -790,7 +813,7 @@ void	WED_LayLineLayer::DrawCard(GUI_GraphState * g)
 	// "All edges" or "Exposed edges only", left of the X, kept in the prefs;
 	// drawn like the tabs. A stretch round a closed ring: "Short way" or "Long
 	// way" instead; one on an open line has only one way.
-	if (!mStretch || (ps && ps->IsClosed()))
+	if (!mAirport && (!mStretch || (ps && ps->IsClosed())))
 	{
 		struct Choice { const char * label; int hit; bool cur; };
 		const Choice choices[2] = {

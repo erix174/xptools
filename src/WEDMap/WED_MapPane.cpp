@@ -474,6 +474,7 @@ int		WED_MapPane::Map_HandleCommand(int command)
 
 	switch(command) {
 	case wed_SnapFXToPolygon:
+	case wed_SnapFXToAllPavement:
 		// the pop-out lives with the Vertex tool, as it does on a double click
 		for (size_t n = 0; n < mTools.size(); ++n)
 			if (mTools[n] && dynamic_cast<WED_VertexTool *>(mTools[n]))
@@ -481,7 +482,8 @@ int		WED_MapPane::Map_HandleCommand(int command)
 				mToolbar->SetValue(n);
 				break;
 			}
-		mLayLineLayer->OpenForSelection();
+		if (command == wed_SnapFXToAllPavement) mLayLineLayer->OpenForAirport();
+		else mLayLineLayer->OpenForSelection();
 		return 1;
 	case wed_ImportOrtho:	WED_MakeOrthos(mResolver, mMap); return 1;
 	case wed_ImportDem:		WED_MakeTerrain(mResolver, mMap); return 1;
@@ -543,6 +545,7 @@ int		WED_MapPane::Map_CanHandleCommand(int command, string& ioName, int& ioCheck
 
 	switch(command) {
 	case wed_SnapFXToPolygon:	return mLayLineLayer->CanOpenForSelection();
+	case wed_SnapFXToAllPavement:	return mLayLineLayer->CanOpenForAirport();
 	case wed_PickOverlay:														return 1;
 	case wed_ToggleWorldMap:ioCheck = mWorldMap->IsVisible();					return 1;
 	case wed_ToggleNavaidMap:ioCheck = mNavaidMap->IsVisible();					return 1;

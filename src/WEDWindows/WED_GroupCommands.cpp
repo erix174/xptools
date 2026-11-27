@@ -2673,15 +2673,15 @@ static void get_pavement_edges(WED_Thing * root, IGISEntity * shape, vector<Segm
 	}
 }
 
-// Nodes first..first+count-1 of the outline (wrapping around), as a new line beside the
-// shape: its own nodes and handles, copied - exactly on its vertices and following its
+// Nodes first..first+count-1 of the outline (wrapping around), as a new line in parent
+// at idx: its own nodes and handles, copied - exactly on its vertices and following its
 // curves, what Snap To Vertices and Match Bezier Handles give a line traced by hand,
 // without their search.
-static WED_LinePlacement * lay_line(WED_Thing * shape, int idx, IGISPointSequence * ps, int first, int count, bool closed,
+static WED_LinePlacement * lay_line(WED_Thing * parent, int idx, IGISPointSequence * ps, int first, int count, bool closed,
 									const string& name, const string& lin_vpath)
 {
-	WED_LinePlacement * lin = WED_LinePlacement::CreateTyped(shape->GetArchive());
-	lin->SetParent(shape->GetParent(), idx);
+	WED_LinePlacement * lin = WED_LinePlacement::CreateTyped(parent->GetArchive());
+	lin->SetParent(parent, idx);
 	lin->SetName(name);
 	lin->SetResource(lin_vpath);
 	lin->SetClosed(closed);
@@ -2710,6 +2710,48 @@ static WED_LinePlacement * lay_line(WED_Thing * shape, int idx, IGISPointSequenc
 		}
 	}
 	return lin;
+}
+
+// a-b is one of the edges: its two ends match an edge's two ends
+static bool edge_on_edges(const Point2& a, const Point2& b, const vector<Segment2>& edges)
+{
+	for (const Segment2 & e : edges)
+		if ((same_spot(a, e.p1) && same_spot(b, e.p2)) || (same_spot(a, e.p2) && same_spot(b, e.p1)))
+			return true;
+	return false;
+}
+
+// The outline with its skipped edges left out (edge i runs from node i to node i+1), as
+// lines in parent from idx on: the whole outline when nothing is skipped, else one open
+// line per run of edges between skipped ones. A closed ring is walked from just after a
+// skipped edge, so no run is cut in two.
+static void lay_runs(WED_Thing * parent, int& idx, IGISPointSequence * ps, const vector<bool>& skip,
+					 const string& name, const string& lin_vpath, vector<WED_Thing *>& made)
+{
+	const int np = ps->GetNumPoints();
+	const int ne = (int) skip.size();
+	const int n_skip = (int) std::count(skip.begin(), skip.end(), true);
+	if (n_skip == 0)
+	{
+		made.push_back(lay_line(parent, idx++, ps, 0, np, ps->IsClosed(), name, lin_vpath));
+		return;
+	}
+	int start = 0;
+	if (ps->IsClosed() && n_skip < ne)
+		while (!skip[(start + ne - 1) % ne] || skip[start]) start = (start + 1) % ne;
+	int run_first = -1, run_len = 0;
+	for (int k = 0; k <= ne; ++k)
+	{
+		const int i = (start + k) % ne;
+		if (k < ne && !skip[i])
+		{
+			if (run_len++ == 0) run_first = i;
+			continue;
+		}
+		if (run_len > 0)
+			made.push_back(lay_line(parent, idx++, ps, run_first, run_len + 1, false, name, lin_vpath));
+		run_len = 0;
+	}
 }
 
 bool	WED_GetLayLineStretch(IResolver * resolver, IGISPointSequence ** out_ps, int * out_first, int * out_count)
@@ -2788,7 +2830,7 @@ void	WED_DoLayLineAlong(IResolver * resolver, const string& lin_vpath, bool skip
 		if (dynamic_cast<IGISPolygon *>(shape->GetParent())) shape = shape->GetParent();
 		IOperation * op = dynamic_cast<IOperation *>(sel);
 		op->StartOperation("Lay Line Along Shape");
-		WED_Thing * lin = lay_line(shape, shape->GetMyPosition(), stretch_ps, stretch_first, stretch_count, false, name, lin_vpath);
+		WED_Thing * lin = lay_line(shape->GetParent(), shape->GetMyPosition(), stretch_ps, stretch_first, stretch_count, false, name, lin_vpath);
 		sel->Clear();
 		sel->Insert(lin);
 		op->CommitOperation();
@@ -2818,41 +2860,9 @@ void	WED_DoLayLineAlong(IResolver * resolver, const string& lin_vpath, bool skip
 			const int ne = closed ? np : np - 1;
 			// edge i runs from node i to node i+1
 			vector<bool> shared(ne, false);
-			int n_shared = 0;
 			for (int i = 0; i < ne && !pavement_edges.empty(); ++i)
-			{
-				const Point2 a = point_of(ps, i), b = point_of(ps, (i + 1) % np);
-				for (const Segment2 & e : pavement_edges)
-					if ((same_spot(a, e.p1) && same_spot(b, e.p2)) || (same_spot(a, e.p2) && same_spot(b, e.p1)))
-					{
-						shared[i] = true;
-						++n_shared;
-						break;
-					}
-			}
-			if (n_shared == 0)
-			{
-				made.push_back(lay_line(shape, idx++, ps, 0, np, closed, name, lin_vpath));
-				continue;
-			}
-			// one open line per run of edges between shared ones; a closed ring is
-			// walked from just after a shared edge, so no run is cut in two
-			int start = 0;
-			if (closed && n_shared < ne)
-				while (!shared[(start + ne - 1) % ne] || shared[start]) start = (start + 1) % ne;
-			int run_first = -1, run_len = 0;
-			for (int k = 0; k <= ne; ++k)
-			{
-				const int i = (start + k) % ne;
-				if (k < ne && !shared[i])
-				{
-					if (run_len++ == 0) run_first = i;
-					continue;
-				}
-				if (run_len > 0)
-					made.push_back(lay_line(shape, idx++, ps, run_first, run_len + 1, false, name, lin_vpath));
-				run_len = 0;
-			}
+				shared[i] = edge_on_edges(point_of(ps, i), point_of(ps, (i + 1) % np), pavement_edges);
+			lay_runs(shape->GetParent(), idx, ps, shared, name, lin_vpath, made);
 		}
 	}
 	if (made.empty())
@@ -2863,6 +2873,167 @@ void	WED_DoLayLineAlong(IResolver * resolver, const string& lin_vpath, bool skip
 	sel->Clear();
 	for (WED_Thing * t : made)
 		sel->Insert(t);
+	op->CommitOperation();
+}
+
+// Snap FX to All Pavement (Julian): what counts as pavement, which lines are edge FX,
+// and the folder the lines go in - a later run deletes the folder and starts over.
+static const char kPavementFXDir[] = "lib/airport/ground/pavement_FX/";
+static const char kDrapedPavementDir[] = "lib/airport/ground/pavement/";
+static const char kPavementFXFolder[] = "pavement_FX";
+
+bool	WED_IsPavementFXEdge(const string& vpath)
+{
+	return vpath.compare(0, strlen(kPavementFXDir), kPavementFXDir) == 0 &&
+		   (vpath.find("/edge_D/") != string::npos || vpath.find("/edge_L/") != string::npos);
+}
+
+// asphalt or concrete taxiways, and draped polygons from the library's pavement folder
+static bool is_fx_pavement(WED_Thing * t)
+{
+	if (WED_Taxiway * twy = dynamic_cast<WED_Taxiway *>(t))
+		return twy->GetSurface() >= surf_Asphalt_1 && twy->GetSurface() <= surf_Concrete_8;
+	if (WED_PolygonPlacement * pol = dynamic_cast<WED_PolygonPlacement *>(t))
+	{
+		string r;
+		pol->GetResource(r);
+		return r.compare(0, strlen(kDrapedPavementDir), kDrapedPavementDir) == 0;
+	}
+	return false;
+}
+
+// what a run replaces: every edge FX line, and every pavement_FX folder with all it holds
+static bool is_old_pavement_fx(WED_Thing * t)
+{
+	if (WED_LinePlacement * lin = dynamic_cast<WED_LinePlacement *>(t))
+	{
+		string r;
+		lin->GetResource(r);
+		return WED_IsPavementFXEdge(r);
+	}
+	if (dynamic_cast<WED_Group *>(t))
+	{
+		string n;
+		t->GetName(n);
+		return n == kPavementFXFolder;
+	}
+	return false;
+}
+
+int		WED_CanLayFXAllPavement(IResolver * resolver)
+{
+	return WED_GetCurrentAirport(resolver) != NULL;
+}
+
+void	WED_DoLayFXAllPavement(IResolver * resolver, const string& lin_vpath)
+{
+	WED_Airport * apt = WED_GetCurrentAirport(resolver);
+	if (!apt) return;
+	ISelection * sel = WED_GetSelect(resolver);
+	IOperation * op = dynamic_cast<IOperation *>(sel);
+
+	string name = lin_vpath.substr(lin_vpath.find_last_of('/') + 1);
+	if (name.size() > 4 && name.compare(name.size() - 4, 4, ".lin") == 0)
+		name.erase(name.size() - 4);
+
+	op->StartOperation("Snap FX to All Pavement");
+
+	vector<WED_Thing *> old_roots;
+	CollectRecursive(apt, back_inserter(old_roots), IgnoreVisiblity, is_old_pavement_fx);
+	set<WED_Thing *> old(old_roots.begin(), old_roots.end());
+	WED_AddChildrenRecursive(old);
+	const bool deleted = !old.empty();
+	WED_RecursiveDelete(old);
+
+	struct Pavement { IGISPolygon * poly; Bbox2 box; };
+	vector<WED_Thing *> things;
+	CollectRecursive(apt, back_inserter(things), IgnoreVisiblity, is_fx_pavement);
+	vector<Pavement> pavements;
+	for (WED_Thing * t : things)
+		if (IGISPolygon * poly = dynamic_cast<IGISPolygon *>(t))
+		{
+			Pavement p = { poly, Bbox2() };
+			poly->GetBounds(gis_Geo, p.box);
+			pavements.push_back(p);
+		}
+
+	// An edge gets no line where other pavement butts up to it: both its ends on the
+	// ends of an edge of it, or (where the nodes do not line up) most of the edge
+	// inside it or along its outline.
+	const double tol = kSharedTolMtr * MTR_TO_DEG_LAT;
+	struct Job { IGISPointSequence * ps; vector<bool> skip; };
+	vector<Job> jobs;
+	for (const Pavement & me : pavements)
+	{
+		Bbox2 around = me.box;
+		around.expand(MTR_TO_DEG_LAT, MTR_TO_DEG_LAT);
+		vector<const Pavement *> near;
+		vector<Segment2> near_edges;
+		for (const Pavement & o : pavements)
+		{
+			if (&o == &me || !o.box.overlap(around)) continue;
+			near.push_back(&o);
+			for (int r = -1; r < o.poly->GetNumHoles(); ++r)
+			{
+				IGISPointSequence * ring = r < 0 ? o.poly->GetOuterRing() : o.poly->GetNthHole(r);
+				const int n = ring->GetNumPoints();
+				for (int i = 0; i < n; ++i)
+					near_edges.push_back(Segment2(point_of(ring, i), point_of(ring, (i + 1) % n)));
+			}
+		}
+		auto under_pavement = [&](const Point2& p) {
+			for (const Pavement * o : near)
+			{
+				Bbox2 b = o->box;
+				b.expand(tol, tol);
+				if (b.contains(p) && (o->poly->PtWithin(gis_Geo, p) || o->poly->PtOnFrame(gis_Geo, p, tol)))
+					return true;
+			}
+			return false;
+		};
+		vector<IGISPointSequence *> outlines;
+		get_lay_line_outlines(dynamic_cast<ISelectable *>(me.poly), outlines);
+		for (IGISPointSequence * ps : outlines)
+		{
+			const int np = ps ? ps->GetNumPoints() : 0;
+			if (np < 2) continue;
+			const int ne = ps->IsClosed() ? np : np - 1;
+			Job job = { ps, vector<bool>(ne, false) };
+			for (int i = 0; i < ne; ++i)
+			{
+				const Point2 a = point_of(ps, i), b = point_of(ps, (i + 1) % np);
+				if (edge_on_edges(a, b, near_edges)) { job.skip[i] = true; continue; }
+				Bezier2 side;
+				const bool curved = ps->GetSide(gis_Geo, i, side);
+				int under = 0;
+				for (int k = 1; k <= 3; ++k)
+				{
+					const double t = k * 0.25;
+					if (under_pavement(curved ? side.midpoint(t) : a + Vector2(a, b) * t)) ++under;
+				}
+				job.skip[i] = under >= 2;
+			}
+			if (std::count(job.skip.begin(), job.skip.end(), false) > 0)
+				jobs.push_back(job);
+		}
+	}
+
+	if (jobs.empty())
+	{
+		if (deleted) { sel->Clear(); op->CommitOperation(); }
+		else op->AbortOperation();
+		return;
+	}
+	// one folder at the top of the airport, above all its pavement
+	WED_Group * folder = WED_Group::CreateTyped(apt->GetArchive());
+	folder->SetName(kPavementFXFolder);
+	folder->SetParent(apt, 0);
+	vector<WED_Thing *> made;
+	int idx = 0;
+	for (const Job & job : jobs)
+		lay_runs(folder, idx, job.ps, job.skip, name, lin_vpath, made);
+	sel->Clear();
+	sel->Insert(folder);
 	op->CommitOperation();
 }
 

@@ -76,6 +76,7 @@ enum {
 	wed_Merge,
 	wed_Reverse,
 	wed_SnapFXToPolygon,
+	wed_SnapFXToAllPavement,
 	wed_Rotate,
 	wed_MoveFirst,
 	wed_MovePrev,
