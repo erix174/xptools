@@ -2689,7 +2689,7 @@ static WED_LinePlacement * lay_line(WED_Thing * parent, int idx, IGISPointSequen
 	for (int k = 0; k < count; ++k)
 	{
 		IGISPoint * p = ps->GetNthPoint((first + k) % np);
-		WED_SimpleBezierBoundaryNode * node = WED_SimpleBezierBoundaryNode::CreateTyped(shape->GetArchive());
+		WED_SimpleBezierBoundaryNode * node = WED_SimpleBezierBoundaryNode::CreateTyped(parent->GetArchive());
 		node->SetParent(lin, k);
 		char buf[32];
 		snprintf(buf, sizeof(buf), "Node %d", k + 1);
@@ -2967,12 +2967,12 @@ void	WED_DoLayFXAllPavement(IResolver * resolver, const string& lin_vpath)
 	{
 		Bbox2 around = me.box;
 		around.expand(MTR_TO_DEG_LAT, MTR_TO_DEG_LAT);
-		vector<const Pavement *> near;
+		vector<const Pavement *> nearby;
 		vector<Segment2> near_edges;
 		for (const Pavement & o : pavements)
 		{
 			if (&o == &me || !o.box.overlap(around)) continue;
-			near.push_back(&o);
+			nearby.push_back(&o);
 			for (int r = -1; r < o.poly->GetNumHoles(); ++r)
 			{
 				IGISPointSequence * ring = r < 0 ? o.poly->GetOuterRing() : o.poly->GetNthHole(r);
@@ -2982,7 +2982,7 @@ void	WED_DoLayFXAllPavement(IResolver * resolver, const string& lin_vpath)
 			}
 		}
 		auto under_pavement = [&](const Point2& p) {
-			for (const Pavement * o : near)
+			for (const Pavement * o : nearby)
 			{
 				Bbox2 b = o->box;
 				b.expand(tol, tol);
